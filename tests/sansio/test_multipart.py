@@ -1,6 +1,7 @@
 import pytest
 
 from werkzeug.datastructures import Headers
+from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.sansio.multipart import Data
 from werkzeug.sansio.multipart import Epilogue
 from werkzeug.sansio.multipart import Field
@@ -129,6 +130,46 @@ def test_chunked_boundaries() -> None:
     assert not event.more_data
     decoder.receive_data(None)
     assert isinstance(decoder.next_event(), Epilogue)
+
+
+def test_decoder_progress_is_isolated() -> None:
+    """A failure in one decoder does not reset another decoder's progress."""
+    boundary = b"b"
+    decoder_a = MultipartDecoder(boundary, max_parts=1)
+    decoder_b = MultipartDecoder(boundary)
+    decoder_a.receive_data(
+        b"--b\r\n"
+        b'Content-Disposition: form-data; name="a1"\r\n\r\nA1\r\n'
+        b"--b\r\n"
+        b'Content-Disposition: form-data; name="a2"\r\n\r\nA2\r\n'
+        b"--b--\r\n"
+    )
+    decoder_b.receive_data(
+        b"--b\r\n"
+        b'Content-Disposition: form-data; name="b1"\r\n\r\nB1\r\n'
+        b"--b--\r\n"
+    )
+    decoder_b.receive_data(None)
+
+    with pytest.raises(RequestEntityTooLarge):
+        while True:
+            if isinstance(decoder_a.next_event(), Epilogue):
+                break
+
+    events = [decoder_b.next_event()]
+
+    while not isinstance(events[-1], Epilogue):
+        events.append(decoder_b.next_event())
+
+    assert events == [
+        Preamble(data=b""),
+        Field(
+            name="b1",
+            headers=Headers([("Content-Disposition", 'form-data; name="b1"')]),
+        ),
+        Data(data=b"B1", more_data=False),
+        Epilogue(data=b""),
+    ]
 
 
 def test_empty_field() -> None:

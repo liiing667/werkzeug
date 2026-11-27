@@ -186,6 +186,44 @@ def test_environ_builder_data():
         check_list_content(b, 2)
 
 
+def test_environ_builder_data_is_isolated():
+    """Each builder owns its form data instead of sharing it with other
+    builders, such as concurrent requests.
+    """
+    a = EnvironBuilder(data={"a": "1"})
+    b = EnvironBuilder(data={"b": "2"})
+    assert a.form == MultiDict([("a", "1")])
+    assert b.form == MultiDict([("b", "2")])
+
+
+def test_environ_builder_files_are_isolated():
+    with EnvironBuilder() as a, EnvironBuilder() as b:
+        a.files.add_file("a", BytesIO(b"a"), "a.txt")
+        b.files.add_file("b", BytesIO(b"b"), "b.txt")
+        assert a.files.keys() == {"a"}
+        assert b.files.keys() == {"b"}
+
+
+def test_environ_builder_input_stream_only_clears_own_data():
+    a = EnvironBuilder(data={"a": "1"})
+    b = EnvironBuilder(data={"b": "2"})
+    b.input_stream = BytesIO(b"body")
+    assert a.form == MultiDict([("a", "1")])
+
+    with pytest.raises(AttributeError):
+        b.form
+
+
+def test_environ_builder_requests_are_isolated():
+    with EnvironBuilder(data={"a": "1"}) as a:
+        with EnvironBuilder(data={"b": "2"}) as b:
+            with a.get_request() as request_a, b.get_request() as request_b:
+                assert request_a.form["a"] == "1"
+                assert "b" not in request_a.form
+                assert request_b.form["b"] == "2"
+                assert "a" not in request_b.form
+
+
 def test_environ_builder_json():
     @Request.application
     def app(request):

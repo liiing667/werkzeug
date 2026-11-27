@@ -207,6 +207,9 @@ Version 3.2.0
     IO object. :pr:`3101`
 -   Added the ``EnvironBuilder.files.close`` method to close all files.
     ``EnvironBuilder.files.clear`` will call ``close``. :pr:`3101`
+-   ``EnvironBuilder`` stores form, files, and query argument data on each
+    instance. Building one request no longer clears or merges data belonging
+    to another request.
 -   ``Map`` takes a ``subdomain_matching`` parameter to disable subdomain
     matching. In ``bind_to_environ``, the ``server_name`` parameter is not used
     if ``host_matching`` is enabled. If ``default_subdomain`` is set, it is used

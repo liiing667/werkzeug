@@ -234,11 +234,11 @@ class EnvironBuilder:
     #: The serialization function used when ``json`` is passed.
     json_dumps = staticmethod(json.dumps)
 
-    _args: MultiDict[str, str] = MultiDict()
-    _query_string: str | None = None
-    _form: MultiDict[str, str] = MultiDict()
-    _files: FileMultiDict = FileMultiDict()
-    _input_stream: t.IO[bytes] | None = None
+    _args: MultiDict[str, str]
+    _query_string: str | None
+    _form: MultiDict[str, str]
+    _files: FileMultiDict
+    _input_stream: t.IO[bytes] | None
 
     def __init__(
         self,
@@ -264,6 +264,15 @@ class EnvironBuilder:
         json: t.Mapping[str, t.Any] | None = None,
         auth: Authorization | tuple[str, str] | None = None,
     ) -> None:
+        # Each builder must own its data. These are initialized per instance
+        # rather than as mutable class attributes, otherwise building a new
+        # request would clear or merge data belonging to another request.
+        self._args = MultiDict()
+        self._query_string = None
+        self._form = MultiDict()
+        self._files = FileMultiDict()
+        self._input_stream = None
+
         if query_string is not None and "?" in path:
             raise ValueError("Query string is defined in the path and as an argument")
         request_uri = urlsplit(path)
