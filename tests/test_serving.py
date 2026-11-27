@@ -19,6 +19,7 @@ from werkzeug import run_simple
 from werkzeug._reloader import _find_stat_paths
 from werkzeug._reloader import WatchdogReloaderLoop
 from werkzeug.datastructures import FileStorage
+from werkzeug.serving import _wsgi_environ_from_headers
 from werkzeug.serving import make_ssl_devcert
 from werkzeug.test import stream_encode_multipart
 
@@ -288,6 +289,50 @@ def test_multiple_headers_concatenated(standard_app: DevServerClient) -> None:
     data = json.load(r)
     r.close()
     assert data["HTTP_XYZ"] == "a ,b,c ,d"
+
+
+def test_wsgi_environ_from_headers_rejects_ambiguous_names() -> None:
+    """WSGI encodes ``-`` and ``_`` the same way, so a name containing ``_``
+    could collide with a different header stripped by a proxy. Such names are
+    discarded at the server boundary instead of collapsing into a trusted
+    environ key.
+    """
+    headers = [
+        ("X-Forwarded-User", "trusted"),
+        ("X_Forwarded_User", "attacker"),
+        ("Content-Type", "text/plain"),
+        ("Content_Length", "12"),
+        ("X-Test", "first"),
+        ("X-Test", "second"),
+    ]
+
+    assert _wsgi_environ_from_headers(headers) == {
+        "HTTP_X_FORWARDED_USER": "trusted",
+        "CONTENT_TYPE": "text/plain",
+        "HTTP_X_TEST": "first,second",
+    }
+
+
+@mark_dev_server
+def test_underscore_header_discarded(standard_app: DevServerClient) -> None:
+    """A proxy may strip ``X-Forwarded-User`` while leaving
+    ``X_Forwarded_User``. Both would become ``HTTP_X_FORWARDED_USER``, so the
+    ambiguous underscore spelling must not reach the application.
+    """
+    conn = standard_app.connect()
+    conn.putrequest("GET", "/")
+    conn.putheader("X_Eval_Identity", "attacker")
+    conn.putheader("X-Eval-Identity", "trusted")
+    conn.putheader("X_Eval_Extra", "also-attacker")
+    conn.endheaders()
+    r = conn.getresponse()
+    data = json.load(r)
+    r.close()
+
+    # The dashed header is unaffected, while both underscore variants are
+    # discarded rather than merging into the trusted identity.
+    assert data["HTTP_X_EVAL_IDENTITY"] == "trusted"
+    assert "HTTP_X_EVAL_EXTRA" not in data
 
 
 @mark_dev_server

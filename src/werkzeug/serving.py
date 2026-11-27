@@ -151,6 +151,39 @@ class DechunkedInput(io.RawIOBase):
         return read
 
 
+def _wsgi_environ_from_headers(
+    headers: t.Iterable[tuple[str, str]],
+) -> dict[str, str]:
+    """Convert raw HTTP headers to WSGI environ entries.
+
+    WSGI encodes both ``-`` and ``_`` in a header name as ``_``. A proxy may
+    strip ``X-Forwarded-User`` while leaving ``X_Forwarded_User``, and both
+    arrive as ``HTTP_X_FORWARDED_USER``. The application cannot tell which
+    spelling was sent, which would let the proxy, middleware, and application
+    disagree about the identity of the request. Discard names containing ``_``
+    at the server boundary so the ambiguity never reaches the environ. Names
+    that only use ``-`` are unchanged.
+    """
+    rv: dict[str, str] = {}
+
+    for key, value in headers:
+        if "_" in key:
+            continue
+
+        key = key.upper().replace("-", "_")
+        value = value.replace("\r\n", "")
+
+        if key not in ("CONTENT_TYPE", "CONTENT_LENGTH"):
+            key = f"HTTP_{key}"
+
+            if key in rv:
+                value = f"{rv[key]},{value}"
+
+        rv[key] = value
+
+    return rv
+
+
 class WSGIRequestHandler(BaseHTTPRequestHandler):
     """A request handler that implements WSGI dispatching."""
 
@@ -204,17 +237,7 @@ class WSGIRequestHandler(BaseHTTPRequestHandler):
             "SERVER_PROTOCOL": self.request_version,
         }
 
-        for key, value in self.headers.items():
-            if "_" in key:
-                continue
-
-            key = key.upper().replace("-", "_")
-            value = value.replace("\r\n", "")
-            if key not in ("CONTENT_TYPE", "CONTENT_LENGTH"):
-                key = f"HTTP_{key}"
-                if key in environ:
-                    value = f"{environ[key]},{value}"
-            environ[key] = value
+        environ.update(_wsgi_environ_from_headers(self.headers.items()))
 
         if "chunked" in HeaderSet.from_header(environ.get("HTTP_TRANSFER_ENCODING")):
             environ["wsgi.input_terminated"] = True
