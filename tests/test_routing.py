@@ -9,6 +9,7 @@ import uuid
 import pytest
 
 from werkzeug import routing as r
+from werkzeug.datastructures import Headers
 from werkzeug.datastructures import MultiDict
 from werkzeug.exceptions import MethodNotAllowed
 from werkzeug.exceptions import NotFound
@@ -96,6 +97,114 @@ def test_basic_routing():
     assert adapter.match("/ws") == ("ws", {})
     with pytest.raises(r.WebsocketMismatch):
         adapter.match("/ws", websocket=False)
+
+
+@pytest.mark.parametrize(
+    ("connection", "upgrade"),
+    [
+        ("keep-alive, Upgrade", "websocket"),
+        ("Upgrade, keep-alive", "WebSocket"),
+        ("keep-alive,Upgrade,foo", "websocket"),
+        ("keep-alive, upgrade", "websocket"),
+    ],
+)
+def test_websocket_connection_token_list(connection: str, upgrade: str) -> None:
+    """Connection and Upgrade are token lists, not single values."""
+    map = r.Map([r.Rule("/ws", endpoint="ws", websocket=True)])
+    request = Request.from_values(
+        "/ws",
+        "http://example.org/",
+        headers=[("Connection", connection), ("Upgrade", upgrade)],
+    )
+    assert map.bind_to_request(request).match("/ws") == ("ws", {})
+
+
+def test_websocket_detection_merges_connection_headers() -> None:
+    """Multiple Connection headers are combined into one token list."""
+    map = r.Map([r.Rule("/ws", endpoint="ws", websocket=True)])
+    request = Request.from_values("/ws", "http://example.org/")
+    request.headers = Headers(
+        [
+            ("Host", "example.org"),
+            ("Connection", "keep-alive"),
+            ("Connection", "Upgrade"),
+            ("Upgrade", "websocket"),
+        ]
+    )
+    assert map.bind_to_request(request).match("/ws") == ("ws", {})
+
+
+def test_websocket_detection_requires_both_tokens() -> None:
+    """A WebSocket protocol is not enough without the upgrade token."""
+    map = r.Map([r.Rule("/ws", endpoint="ws", websocket=True)])
+    request = Request.from_values(
+        "/ws",
+        "http://example.org/",
+        headers=[("Connection", "keep-alive"), ("Upgrade", "websocket")],
+    )
+
+    with pytest.raises(r.WebsocketMismatch):
+        map.bind_to_request(request).match("/ws")
+
+
+def test_websocket_detection_validates_host_first() -> None:
+    """A WebSocket upgrade cannot bypass the request's trusted hosts."""
+    map = r.Map([r.Rule("/ws", endpoint="ws", websocket=True)])
+    request = Request.from_values(
+        "/ws",
+        "http://evil.example/",
+        headers=[("Connection", "keep-alive, Upgrade"), ("Upgrade", "websocket")],
+    )
+    request.trusted_hosts = ["example.org"]
+
+    with pytest.raises(SecurityError):
+        map.bind_to_request(request)
+
+
+def test_websocket_detection_preserves_http_upgrades() -> None:
+    """An Upgrade token other than websocket is still regular HTTP."""
+    map = r.Map(
+        [
+            r.Rule("/ws", endpoint="ws", websocket=True),
+            r.Rule("/http", endpoint="http"),
+        ]
+    )
+    request = Request.from_values(
+        "/http",
+        "http://example.org/",
+        headers=[("Connection", "keep-alive, Upgrade"), ("Upgrade", "h2c")],
+    )
+    adapter = map.bind_to_request(request)
+    assert adapter.url_scheme == "http"
+    assert adapter.match("/http") == ("http", {})
+
+    with pytest.raises(r.WebsocketMismatch):
+        adapter.match("/ws")
+
+
+def test_websocket_detection_is_per_request() -> None:
+    """Binding a later request does not change an earlier request's adapter."""
+    map = r.Map([r.Rule("/ws", endpoint="ws", websocket=True)])
+    websocket_request = Request.from_values(
+        "/ws",
+        "http://example.org/",
+        headers=[("Connection", "keep-alive, Upgrade"), ("Upgrade", "websocket")],
+    )
+    http_request = Request.from_values(
+        "/ws",
+        "http://example.org/",
+        headers=[("Connection", "keep-alive"), ("Upgrade", "websocket")],
+    )
+    websocket_adapter = map.bind_to_request(websocket_request)
+    http_adapter = map.bind_to_request(http_request)
+
+    assert websocket_adapter.match("/ws") == ("ws", {})
+
+    with pytest.raises(r.WebsocketMismatch):
+        http_adapter.match("/ws")
+
+    # The second binding must not change the first connection's identity.
+    assert websocket_adapter.match("/ws") == ("ws", {})
 
 
 def test_merge_slashes_match():

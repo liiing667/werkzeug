@@ -214,6 +214,10 @@ Version 3.2.0
 -   If a request object is passed to ``Map.bind_to_environ``, the host is
     validated against ``request.trusted_hosts``. An invalid host will raise a
     400 error. :issue:`3007`
+-   ``Connection`` and ``Upgrade`` are compared as case-insensitive token
+    lists when detecting WebSocket requests. A request with
+    ``Connection: keep-alive, Upgrade`` is routed as a WebSocket, while other
+    HTTP upgrades are not.
 -   Watchdog reloader is more efficient at ignoring events. :issue:`3090`
 -   If multipart parsing fails after some files have already been parsed, they
     are closed to prevent a ``ResourceWarning``. :pr:`3101`

@@ -11,6 +11,7 @@ from urllib.parse import urljoin
 from urllib.parse import urlunsplit
 
 from ..datastructures import HeaderSet
+from ..datastructures import Headers
 from ..datastructures.structures import MultiDict
 from ..exceptions import BadHost
 from ..exceptions import HTTPException
@@ -33,6 +34,25 @@ from .rules import Rule
 
 if t.TYPE_CHECKING:
     from .rules import RuleFactory
+
+
+def _is_websocket_upgrade(headers: Headers) -> bool:
+    """Check whether the request headers describe a WebSocket upgrade.
+
+    ``Connection`` and ``Upgrade`` are comma-separated lists of tokens, not
+    single values. A proxy or client may send other tokens such as
+    ``keep-alive`` alongside ``Upgrade``. Both headers are compared as
+    case-insensitive token sets so that an ambiguous list cannot make a
+    WebSocket request look like a regular HTTP request to the router.
+
+    An ``Upgrade`` token other than ``websocket`` is still a regular HTTP
+    upgrade and must not be routed as a WebSocket.
+    """
+    # WSGI servers combine repeated headers, but a request created directly
+    # from a SansIO integration may still contain multiple header lines.
+    connection = HeaderSet.from_header(",".join(headers.getlist("Connection")))
+    upgrade = HeaderSet.from_header(",".join(headers.getlist("Upgrade")))
+    return "upgrade" in connection and "websocket" in upgrade
 
 
 class Map:
@@ -391,9 +411,7 @@ class Map:
         wsgi_server_name = request.host.lower()
         scheme = request.scheme
 
-        if "upgrade" in HeaderSet.from_header(
-            request.headers.get("Connection")
-        ) and "websocket" in HeaderSet.from_header(request.headers.get("Upgrade")):
+        if _is_websocket_upgrade(request.headers):
             scheme = "wss" if scheme == "https" else "ws"
 
         if server_name is None or self.host_matching:
